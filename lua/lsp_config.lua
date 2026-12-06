@@ -230,8 +230,40 @@ setup_server("gopls", {
 })
 
 -- yamlls: Kubernetes schema completion/validation for manifests matching
--- these globs. Other YAML keeps yamlls' built-in SchemaStore matching.
+-- these globs, plus any YAML buffer with top-level apiVersion + kind (e.g.
+-- kustomize patches). Other YAML keeps yamlls' built-in SchemaStore matching.
+local function is_k8s_manifest(bufnr)
+	local has_api, has_kind = false, false
+	for _, line in ipairs(vim.api.nvim_buf_get_lines(bufnr, 0, 200, false)) do
+		has_api = has_api or line:match("^apiVersion:%s*%S") ~= nil
+		has_kind = has_kind or line:match("^kind:%s*%S") ~= nil
+	end
+	return has_api and has_kind
+end
+
+local function yamlls_mark_k8s(client, bufnr)
+	local path = vim.api.nvim_buf_get_name(bufnr)
+	local globs = client.settings.yaml.schemas.kubernetes
+	if path == "" or vim.tbl_contains(globs, path) or not is_k8s_manifest(bufnr) then
+		return
+	end
+	table.insert(globs, path)
+	client:notify("workspace/didChangeConfiguration", { settings = client.settings })
+end
+
 setup_server("yamlls", {
+	on_attach = function(client, bufnr)
+		on_attach(client, bufnr)
+		yamlls_mark_k8s(client, bufnr)
+		-- New files get apiVersion/kind typed after attach; re-check on save.
+		vim.api.nvim_create_autocmd("BufWritePost", {
+			buffer = bufnr,
+			group = vim.api.nvim_create_augroup("YamllsK8s" .. bufnr, { clear = true }),
+			callback = function()
+				yamlls_mark_k8s(client, bufnr)
+			end,
+		})
+	end,
 	settings = {
 		yaml = {
 			completion = true,
