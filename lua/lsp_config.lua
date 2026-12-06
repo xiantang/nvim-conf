@@ -151,7 +151,7 @@ local common_servers = {
 	"bashls",
 	"vimls",
 	"ts_ls",
-	"yamlls",
+	"helm_ls",
 	"terraformls",
 	"rnix",
 }
@@ -227,6 +227,43 @@ setup_server("gopls", {
 			expandWorkspaceToModule = true,
 		},
 	},
+})
+
+-- yamlls: Kubernetes schema completion/validation for manifests matching
+-- these globs. Other YAML keeps yamlls' built-in SchemaStore matching.
+setup_server("yamlls", {
+	settings = {
+		yaml = {
+			completion = true,
+			validate = true,
+			hover = true,
+			schemas = {
+				kubernetes = {
+					"**/k8s/**/*.yaml",
+					"**/manifests/**/*.yaml",
+					"**/deployment.yaml",
+					"**/service.yaml",
+				},
+			},
+		},
+	},
+})
+
+-- kustomize-ls (~/code/kustomize-ls): Kustomize navigation. Install with
+-- `go install ./cmd/kustomize-ls` from that repo.
+-- Kustomization files without an extension need a filetype.
+vim.filetype.add({ filename = { Kustomization = "yaml" } })
+
+setup_server("kustomize_ls", {
+	cmd = { "kustomize-ls" },
+	filetypes = { "yaml" },
+	-- Attach only to kustomization files; other YAML stays with yamlls/helm_ls.
+	root_dir = function(bufnr, on_dir)
+		local name = vim.fs.basename(vim.api.nvim_buf_get_name(bufnr))
+		if name == "kustomization.yaml" or name == "kustomization.yml" or name == "Kustomization" then
+			on_dir(vim.fs.root(bufnr, { ".git" }) or vim.fs.dirname(vim.api.nvim_buf_get_name(bufnr)))
+		end
+	end,
 })
 
 vim.api.nvim_create_user_command("LspCapabilities", function()
