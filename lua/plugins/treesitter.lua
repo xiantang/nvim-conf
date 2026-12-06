@@ -45,6 +45,14 @@ return {
 				highlight = {
 					enable = true,
 				},
+				-- built-in GetYAMLIndent puts the line after `- key: v` at the dash
+				-- column; treesitter aligns it with the key. Other langs keep theirs.
+				indent = {
+					enable = true,
+					disable = function(lang)
+						return lang ~= "yaml"
+					end,
+				},
 				textobjects = {
 					select = {
 						enable = true,
