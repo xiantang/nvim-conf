@@ -251,7 +251,57 @@ local function yamlls_mark_k8s(client, bufnr)
 	client:notify("workspace/didChangeConfiguration", { settings = client.settings })
 end
 
+-- Kustomize patches (patches/patchesStrategicMerge entries) are partial
+-- manifests: keep the Kubernetes schema for completion, but drop yamlls'
+-- "Missing property" errors in them.
+local patch_sections = { patches = true, patchesStrategicMerge = true, patchesJson6902 = true }
+
+local function is_kustomize_patch(fname)
+	if fname == "" then
+		return false
+	end
+	local stop = vim.fs.root(fname, { ".git" })
+	local dir = vim.fs.dirname(fname)
+	while dir do
+		for _, kname in ipairs({ "kustomization.yaml", "kustomization.yml", "Kustomization" }) do
+			local kpath = vim.fs.joinpath(dir, kname)
+			local ok, lines = pcall(vim.fn.readfile, kpath)
+			if ok and #lines > 0 then
+				local rel = fname:sub(#dir + 2)
+				local section
+				for _, line in ipairs(lines) do
+					section = line:match("^([%w_]+):") or section
+					if patch_sections[section] then
+						local value = line:match("path:%s*['\"]?([^'\"%s#]+)")
+							or line:match("^%s*-%s*['\"]?([^'\"%s#:]+)['\"]?%s*$")
+						if value and vim.fs.normalize(value):gsub("^%./", "") == rel then
+							return true
+						end
+					end
+				end
+				break
+			end
+		end
+		if dir == stop then
+			break
+		end
+		local parent = vim.fs.dirname(dir)
+		dir = parent ~= dir and parent or nil
+	end
+	return false
+end
+
 setup_server("yamlls", {
+	handlers = {
+		["textDocument/publishDiagnostics"] = function(err, result, ctx)
+			if result and is_kustomize_patch(vim.uri_to_fname(result.uri)) then
+				result.diagnostics = vim.tbl_filter(function(d)
+					return not d.message:match("^Missing property")
+				end, result.diagnostics)
+			end
+			vim.lsp.diagnostic.on_publish_diagnostics(err, result, ctx)
+		end,
+	},
 	on_attach = function(client, bufnr)
 		on_attach(client, bufnr)
 		yamlls_mark_k8s(client, bufnr)
